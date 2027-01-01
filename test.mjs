@@ -39,10 +39,42 @@ echo '{"type":"turn.completed"}'
 `,{mode:0o700})
 writeFileSync(root+'/session',JSON.stringify({type:'event_msg',payload:{type:'task_complete'}}))
 utimesSync(root+'/session',1,1)
-writeFileSync(root+'/vk.mjs',`global.fetch=async (url,{body})=>({ok:true,json:async()=>({response:url.endsWith('users.get')?[{id:1}]:url.endsWith('getConversationsById')?{items:[{peer:{id:-5},last_message_id:132},{peer:{id:1},last_message_id:128}]}:{items:[{peer_id:-5,id:132,out:0}]}})})`)
+writeFileSync(root+'/vk.mjs',`global.fetch=async (url,{body})=>({ok:true,json:async()=>({response:url.endsWith('users.get')?[{id:1}]:url.endsWith('getLongPollServer')?{key:'test',server:'api.vk.com/test',ts:42}:url.endsWith('getConversationsById')?{items:[{peer:{id:-5},last_message_id:132},{peer:{id:1},last_message_id:128}]}:{items:[{peer_id:-5,id:132,out:0}]}})})`)
 d.exec('DELETE FROM queue')
 const run=()=>execFileSync(process.execPath,['--import',root+'/vk.mjs','worker.mjs','--once'],{env:{...process.env,VK_ACCESS_TOKEN:'mock',VK_CODEX_BIN:bin}})
 run()
 assert(readFileSync(root+'/arguments','utf8').includes('resume --skip-git-repo-check --json '+tid+' -'))
 assert(readFileSync(root+'/prompt','utf8').includes('message_ids=[132]'))
 assert.equal(d.prepare('select count(*) n from queue').get().n,0)
+import {incoming,receive} from './longpoll.mjs'
+assert.deepEqual([...incoming([[4,1,1,-5],[4,2,0,-5],[4,3,2,9],[5,4,0,9],[4,5,1,8]])],[-5,8])
+const session={server:'api.vk.com/test',key:'test',ts:42}
+global.fetch=async url=>{
+ assert.equal(url.searchParams.get('ts'),'42')
+ return {ok:true,json:async()=>({ts:43,updates:[]})}
+}
+assert.equal((await receive(session)).ts,43)
+for(const failed of [1,2,3,4]){
+ global.fetch=async()=>({ok:true,json:async()=>({failed})})
+ await assert.rejects(receive(session))
+}
+writeFileSync(root+'/stream.mjs',`
+import {appendFileSync} from 'node:fs'
+let round=0
+global.fetch=async (url,{body})=>{
+ let data
+ if(url instanceof URL){
+   if(++round===4)process.exit(0)
+   data={ts:42+round,updates:[[],[[4,133,1,99]],[[4,134,1,-5]]][round-1]}
+ }else{
+   const method=url.split('/').pop()
+   appendFileSync(process.env.VK_ROUTER_DIR+'/calls',method+' '+(body.get('peer_ids')||body.get('peer_id')||'')+'\\n')
+   data={response:method==='users.get'?[{id:1}]:method==='messages.getLongPollServer'?{key:'test',server:'api.vk.com/test',ts:42}:method==='messages.getConversationsById'?{items:[{peer:{id:1},last_message_id:128},{peer:{id:-5},last_message_id:round===3?134:132}]}:{items:[{id:134,out:0,peer_id:-5}]}}
+ }
+ return {ok:true,json:async()=>data}
+}`)
+execFileSync(process.execPath,['--import',root+'/stream.mjs','worker.mjs'],{timeout:10000,env:{...process.env,VK_ACCESS_TOKEN:'mock',VK_CODEX_BIN:bin}})
+const calls=readFileSync(root+'/calls','utf8').trim().split('\n')
+assert.equal(calls.length,5)
+assert.deepEqual(calls.slice(-2),['messages.getConversationsById -5','messages.getHistory -5'])
+assert(readFileSync(root+'/prompt','utf8').includes('message_ids=[134]'))

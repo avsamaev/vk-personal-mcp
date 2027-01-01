@@ -65,13 +65,9 @@ async function deliver(owner){
  }
  return true
 }
-async function poll(){
- if(!db.prepare('SELECT 1 FROM peers LIMIT 1').get()&&!process.env.VK_CHECK_OWNER)return 'idle'
- const key=token()
- const [user]=await api('users.get',{},key)
- const owner=user.id
- const peers=db.prepare('SELECT peer,cursor FROM peers WHERE owner=?').all(owner)
- if(!peers.length)return 'no_routes_for_account'
+import {receive,incoming} from './longpoll.mjs'
+
+async function sync(owner,key,peers){
  const request=async(method,args)=>{await delay(400);return api('messages.'+method,args,key)}
  let status='ok'
  for(let i=0;i<peers.length;i+=100){
@@ -97,11 +93,50 @@ async function poll(){
  }catch{status='history_error'}
  }
  }
- if(!await deliver(owner))status='resume_error'
+ if(status==='history_error')throw Error('History unavailable')
  return status
 }
+
+const readPeers=owner=>db.prepare('SELECT peer,cursor FROM peers WHERE owner=?').all(owner)
+const once=process.argv.includes('--once')
+let failures=0
+async function listen(){
+ if(!db.prepare('SELECT 1 FROM peers LIMIT 1').get()){
+   health('idle')
+   if(!once)await delay(5000)
+   return
+ }
+ const key=token()
+ const [user]=await api('users.get',{},key)
+ const owner=user.id
+ let peers=readPeers(owner)
+ if(!peers.length)throw Error('No matching account')
+ // Open the stream before catch-up so messages arriving during sync are replayed.
+ await delay(400)
+ const session=await api('messages.getLongPollServer',{lp_version:3},key)
+ if(!session?.key||!session.server||!session.ts)throw Error('Missing Long Poll session')
+ let status=await sync(owner,key,peers)
+ let known=new Set(peers.map(p=>p.peer))
+ for(;;){
+   if(!await deliver(owner))status='resume_error'
+   health(status==='ok'?'longpoll_wait':status)
+   if(once)return
+   const packet=await receive(session)
+   const changed=incoming(packet.updates)
+   peers=readPeers(owner)
+   const targets=peers.filter(p=>changed.has(p.peer)||!known.has(p.peer))
+   status=targets.length?await sync(owner,key,targets):'ok'
+   known=new Set(peers.map(p=>p.peer))
+   session.ts=packet.ts
+   failures=0
+   health('longpoll_connected')
+ }
+}
+
 do{
- try{health(await poll())}catch{health('poll_error')}
- if(process.argv.includes('--once'))break
- await delay(20000)
-}while(true)
+ try{await listen()}catch{
+   health('longpoll_retry')
+   if(once){process.exitCode=1;break}
+   await delay(Math.min(300000,5000*2**failures++)+Math.random()*1000)
+ }
+}while(!once)
