@@ -1,0 +1,9 @@
+node_modules/
+.env*
+*.sqlite*
+*.log
+*.plist
+*.jsonl
+.DS_Store
+*.pem
+*token*
