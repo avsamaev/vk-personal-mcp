@@ -90,3 +90,31 @@ for(const [label,peer,reply,original,other] of [['Contact',1,136,135,'Community'
  assert(!prompt.includes(other))
  assert.deepEqual([...prompt.matchAll(/message_ids=(\[[\d,]+\])/g)].map(m=>JSON.parse(m[1])),[[reply],[original]])
 }
+// A desktop thread has an exclusive writer. Never start another turn on conflict.
+writeFileSync(bin,`#!/bin/sh
+if [ "$1" = exec ]; then
+ cat > original
+ echo "Error: thread ${tid} already has an active writer" >&2
+ exit 1
+fi
+[ "$1" = queue ] && [ "$2" = --thread ] && [ "$3" = "${tid}" ] && [ "$4" = --message ] || exit 2
+printf '%s' "$5" > queued
+echo "Queued message test for thread $3."
+`,{mode:0o700})
+collect(1,-5,[{peer_id:-5,id:138,out:0},{peer_id:-5,id:139,out:0}])
+run()
+const queued=readFileSync(root+'/queued','utf8')
+assert.equal(queued,readFileSync(root+'/original','utf8'))
+assert(queued.includes('message_ids=[138,139]'))
+assert.equal(d.prepare('select count(*) n from queue').get().n,0)
+writeFileSync(bin,`#!/bin/sh
+if [ "$1" = exec ]; then
+ cat >/dev/null
+ echo "Error: thread ${tid} already has an active writer" >&2
+ exit 1
+fi
+exit 2
+`,{mode:0o700})
+collect(1,-5,[{peer_id:-5,id:140,out:0}])
+run()
+assert.equal(d.prepare('select attempts from queue where mid=140').get().attempts,1)
