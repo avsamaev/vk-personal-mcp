@@ -78,3 +78,15 @@ const calls=readFileSync(root+'/calls','utf8').trim().split('\n')
 assert.equal(calls.length,5)
 assert.deepEqual(calls.slice(-2),['messages.getConversationsById -5','messages.getHistory -5'])
 assert(readFileSync(root+'/prompt','utf8').includes('message_ids=[134]'))
+// Two conversations, one Codex thread. Verify isolated wake-ups and context.
+register(1,1,135,tid)
+d.exec("INSERT INTO labels VALUES(1,1,'Contact'),(1,-5,'Community')")
+collect(1,1,[{peer_id:1,id:136,out:0}])
+collect(1,-5,[{peer_id:-5,id:137,out:0}])
+for(const [label,peer,reply,original,other] of [['Contact',1,136,135,'Community'],['Community',-5,137,130,'Contact']]){
+ run()
+ const prompt=readFileSync(root+'/prompt','utf8')
+ assert(prompt.includes(label+' (peer_id='+peer+')'))
+ assert(!prompt.includes(other))
+ assert.deepEqual([...prompt.matchAll(/message_ids=(\[[\d,]+\])/g)].map(m=>JSON.parse(m[1])),[[reply],[original]])
+}

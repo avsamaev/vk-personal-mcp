@@ -22,6 +22,7 @@ export function routes(){
  CREATE TABLE IF NOT EXISTS sent(owner INTEGER,peer INTEGER,mid INTEGER,tid TEXT,PRIMARY KEY(owner,peer,mid));
  CREATE TABLE IF NOT EXISTS peers(owner INTEGER,peer INTEGER,cursor INTEGER,PRIMARY KEY(owner,peer));
  CREATE TABLE IF NOT EXISTS queue(owner INTEGER,peer INTEGER,mid INTEGER,tid TEXT,retry INTEGER DEFAULT 0, attempts INTEGER DEFAULT 0,PRIMARY KEY(owner,peer,mid));
+ CREATE TABLE IF NOT EXISTS labels(owner INTEGER,peer INTEGER,label TEXT,PRIMARY KEY(owner,peer));
  CREATE TABLE IF NOT EXISTS health(id INTEGER PRIMARY KEY,stamp INTEGER,status TEXT);`)
  return db=d
 }
