@@ -6,9 +6,10 @@ const client=new Client({name:'test',version:'1'})
 await client.connect(new StdioClientTransport({command:process.execPath,args:['--import','./mock.mjs','server.mjs'],env:{CODEX_HOME:process.env.CODEX_HOME,VK_ROUTER_DIR:process.env.VK_ROUTER_DIR,VK_ACCESS_TOKEN:'mock'}}))
 try{
  const {tools}=await client.listTools()
- assert.equal(tools.length,9)
+ assert.equal(tools.length,14)
  const call=(name,args)=>client.callTool({name,arguments:args})
  for(const {name} of tools){
+ if(['vk_send_file','vk_api','vk_upload'].includes(name))continue
  const r=await call(name,{thread_id:tid,peer_id:1,message:'test',confirmed:true,q:'test',message_ids:[1],start_message_id:1})
  assert(!r.isError,JSON.stringify(r))
  console.log(name,r.content[0].text)
@@ -16,10 +17,49 @@ try{
  assert((await call('vk_send',{thread_id:tid,peer_id:1,message:'test'})).isError)
  const err=await call('vk_search',{q:'error'})
  assert(err.isError&&!JSON.stringify(err).includes('mock'))
+ const read=async(name,args)=>{
+   const r=await call(name,args)
+   assert(!r.isError,JSON.stringify(r))
+   return JSON.parse(r.content[0].text)
+ }
+ assert.equal((await read('vk_methods',{})).total,518)
+ assert((await read('vk_permissions',{})).scopes.includes('docs'))
+ const base={thread_id:tid,peer_id:9,confirmed:true}
+ const path=process.env.VK_ROUTER_DIR+'/пример.pdf'
+ writeFileSync(path,'invalid')
+ assert((await call('vk_send_file',{...base,files:[{path}]})).isError)
+ writeFileSync(path,'%PDF-1.4\n%%EOF')
+ for(const name of ['vk_send_file','vk_send']){
+   const r=await read(name,{...base,files:[{path}]})
+   assert.equal(r.message_id,901)
+   assert.equal(r.uploaded,1)
+ }
+ const uploaded=await read('vk_upload',{method:'docs.getMessagesUploadServer',params:{peer_id:9},path,field:'file',confirmed:true})
+ assert.equal(uploaded.uploaded.file,'uploaded')
+ const imagePath=process.env.VK_ROUTER_DIR+'/image.png'
+ writeFileSync(imagePath,Buffer.from('89504e470d0a1a0a','hex'))
+ for(const name of ['vk_send_file','vk_send']){
+   for(const kind of ['photo','doc']){
+     const r=await read(name,{...base,files:[{path:imagePath,kind}],message:'caption'})
+     assert.equal(r.message_id,901)
+   }
+ }
+ const failed=await call('vk_send',{...base,files:[{path,kind:'graffiti'}],message:'caption'})
+ assert(failed.isError)
+ assert((await call('vk_send_file',{...base,confirmed:false,files:[{path}]})).isError)
+ assert((await call('vk_upload',{method:'wall.post',path,field:'file',confirmed:true})).isError)
+ assert.equal((await read('vk_send',{...base,attachments:['photo1_2']})).message_id,902)
+ assert.equal((await read('vk_api',{method:'messages.send',confirmed:true,thread_id:tid,params:{peer_id:9,sticker_id:11}})).message_id,903)
+ assert.equal((await read('vk_api',{method:'friends.get',confirmed:true})).method,'friends.get')
+ for(const args of [{method:'friends.get',params:{access_token:'bad'}},{method:'../test'},{method:'messages.send',params:{peer_id:1}}])
+   assert((await call('vk_api',{...args,confirmed:true})).isError)
+ assert((await call('vk_api',{method:'wall.post'})).isError)
 }finally{await client.close()}
 import {routes,register,collect} from './routes.mjs'
 const d=routes()
-assert.equal(d.prepare('select tid from sent').get().tid,tid)
+assert.equal(d.prepare('select tid from sent where peer=9 and mid=901').get().tid,tid)
+d.exec('delete from peers where peer=9; delete from sent where peer=9')
+assert.equal(d.prepare('select tid from sent where peer=1').get().tid,tid)
 register(1,1,125,'second')
 register(1,-5,130,tid)
 for(let pass=0;pass<2;pass++){
